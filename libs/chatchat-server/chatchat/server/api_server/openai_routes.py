@@ -4,6 +4,7 @@ import asyncio
 import base64
 import os
 import shutil
+import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
@@ -28,6 +29,23 @@ model_semaphores: Dict[
     Tuple[str, str], asyncio.Semaphore
 ] = {}  # key: (model_name, platform)
 openai_router = APIRouter(prefix="/v1", tags=["OpenAI 兼容平台整合接口"])
+
+# 生图任务存储 (内存缓存，生产环境建议用 Redis)
+image_tasks: Dict[str, Dict] = {}
+
+# 生图任务状态常量
+IMAGE_TASK_STATUS_STARTING = "starting"
+IMAGE_TASK_STATUS_PROCESSING = "processing"
+IMAGE_TASK_STATUS_COMPLETED = "completed"
+IMAGE_TASK_STATUS_FAILED = "failed"
+IMAGE_TASK_STATUS_CANCELLED = "cancelled"
+
+# 不可取消的状态集合
+IMAGE_TASK_TERMINAL_STATUSES = {
+    IMAGE_TASK_STATUS_COMPLETED,
+    IMAGE_TASK_STATUS_FAILED,
+    IMAGE_TASK_STATUS_CANCELLED,
+}
 
 
 @asynccontextmanager
@@ -177,8 +195,105 @@ async def create_image_generations(
     request: Request,
     body: OpenAIImageGenerationsInput,
 ):
-    async with get_model_client(body.model) as client:
-        return await openai_request(client.images.generate, body)
+    """创建生图任务"""
+    # 生成任务ID (使用 task_ 前缀，与 OpenAI 兼容)
+    task_id = f"task_{uuid.uuid4().hex[:24]}"
+
+    # 从请求体获取参数，兼容 OpenAI 规范
+    size = getattr(body, "size", None) or "1024x1024"
+    quality = getattr(body, "quality", None) or "standard"
+
+    # 创建任务记录
+    task = {
+        "id": task_id,
+        "object": "image.generation",
+        "created": int(datetime.now().timestamp()),
+        "status": IMAGE_TASK_STATUS_STARTING,
+        "progress": 0,
+        "model": body.model,
+        "size": size,
+        "quality": quality,
+        "data": None,
+        "error": None,
+    }
+    image_tasks[task_id] = task
+
+    try:
+        # 更新状态为处理中
+        task["status"] = IMAGE_TASK_STATUS_PROCESSING
+        task["progress"] = 50
+
+        async with get_model_client(body.model) as client:
+            result = await openai_request(client.images.generate, body)
+
+            # 更新任务状态为完成
+            task["status"] = IMAGE_TASK_STATUS_COMPLETED
+            task["progress"] = 100
+            # 从结果中提取 data 字段
+            if isinstance(result, dict):
+                task["data"] = result.get("data", [])
+            else:
+                task["data"] = []
+
+            # 返回完整的任务信息
+            return task
+
+    except Exception as e:
+        # 更新任务状态为失败
+        task["status"] = IMAGE_TASK_STATUS_FAILED
+        task["error"] = str(e)
+        logger.error(f"Image generation task {task_id} failed: {e}")
+        raise HTTPException(status_code=500, detail=f"Image generation failed: {str(e)}")
+
+
+@openai_router.get("/images/generations/{task_id}")
+async def get_image_generation_task(task_id: str):
+    """查询生图任务状态
+
+    返回字段（符合 OpenAI 规范）：
+    - id: 任务ID
+    - object: 对象类型 (image.generation)
+    - created: 创建时间戳
+    - status: 任务状态 (starting/processing/completed/failed/cancelled)
+    - progress: 进度百分比 (0-100)
+    - model: 模型名称
+    - size: 图片尺寸
+    - quality: 图片质量
+    - data: 图片数据列表
+    - error: 错误信息（如有）
+    """
+    if task_id not in image_tasks:
+        raise HTTPException(status_code=404, detail="Task not found")
+    return image_tasks[task_id]
+
+
+@openai_router.post("/images/generations/{task_id}/cancel")
+async def cancel_image_generation_task(task_id: str):
+    """取消生图任务
+
+    仅当任务状态为 starting 或 processing 时可取消。
+    返回取消后的任务信息。
+    """
+    if task_id not in image_tasks:
+        raise HTTPException(status_code=404, detail="Task not found")
+
+    task = image_tasks[task_id]
+
+    # 检查是否可取消
+    if task["status"] in IMAGE_TASK_TERMINAL_STATUSES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Cannot cancel task with status: {task['status']}. "
+                   f"Only tasks with status 'starting' or 'processing' can be cancelled."
+        )
+
+    # 更新任务状态为已取消
+    task["status"] = IMAGE_TASK_STATUS_CANCELLED
+    task["error"] = "Cancelled by user"
+    task["progress"] = task.get("progress", 0)  # 保留当前进度
+
+    logger.info(f"Image generation task {task_id} cancelled by user")
+    return task
 
 
 @openai_router.post("/images/variations")
