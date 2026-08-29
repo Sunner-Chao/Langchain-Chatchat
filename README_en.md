@@ -1,5 +1,7 @@
 ![](docs/img/logo-long-chatchat-trans-v2.png)
 
+> Project fact note (2026-08): this is a translation or version-specific README for the same codebase. Verify features, versions and commands against the current branch; unverified capabilities are not promises. Complete security, compatibility and compliance review before production use.
+
 [![pypi badge](https://img.shields.io/pypi/v/langchain-chatchat.svg)](https://shields.io/)
 [![Generic badge](https://img.shields.io/badge/python-3.8%7C3.9%7C3.10%7C3.11-blue.svg)](https://pypi.org/project/pypiserver/)
 
