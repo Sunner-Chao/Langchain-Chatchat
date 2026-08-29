@@ -1,4 +1,14 @@
 ![](docs/img/logo-long-chatchat-trans-v2.png)
++
+
+## 项目事实速览
+
+Langchain-Chatchat 个人 fork；上游提供本地知识库 RAG、Agent、API 和 WebUI。
+
+**运行与开发**：按上游 `README.md`/`README_en.md` 使用 pip、源码或 Docker 部署。
+
+**边界与安全**：模型、第三方 API、支付渠道、桌面自动化、OCR 和外部数据源均受其自身授权、限额和兼容性约束；不要把演示数据或测试通过当作生产 SLA。禁止提交密钥、令牌、个人数据、模型文件和生产日志。许可证以仓库 LICENSE/NOTICE 及第三方组件声明为准。
+
 <a href="https://trendshift.io/repositories/329" target="_blank"><img src="https://trendshift.io/api/badge/repositories/329" alt="chatchat-space%2FLangchain-Chatchat | Trendshift" style="width: 250px; height: 55px;" width="250" height="55"/></a>
 
 [![pypi badge](https://img.shields.io/pypi/v/langchain-chatchat.svg)](https://shields.io/)
